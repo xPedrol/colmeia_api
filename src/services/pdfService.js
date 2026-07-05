@@ -16,7 +16,7 @@ const C = {
   white: "#FFFFFF",
 };
 
-const MARGIN = 48;
+const MARGIN = 24;
 const PAGE_W = 595.28;
 const PAGE_H = 841.89;
 const CONTENT_W = PAGE_W - MARGIN * 2;
@@ -70,7 +70,7 @@ const LABEL_STYLE = {
 function chartUrl(config) {
   return `https://quickchart.io/chart?c=${encodeURIComponent(
     JSON.stringify(config),
-  )}&format=png&width=500&height=220`;
+  )}&format=png&width=${Math.round(CHART_W)}&height=${CHART_H}`;
 }
 
 export async function generateUserSummaryPdf({
@@ -374,7 +374,9 @@ export async function generateUserSummaryPdf({
             },
             options: {
               plugins: {
-                datalabels: { ...LABEL_STYLE, anchor: "end", align: "top" },
+                // Label inside the top of the bar so it never collides
+                // with the legend when the bar reaches the chart ceiling
+                datalabels: { ...LABEL_STYLE, anchor: "end", align: "bottom" },
                 legend: { labels: { color: "#222" } },
               },
             },
