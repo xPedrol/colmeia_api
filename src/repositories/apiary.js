@@ -9,6 +9,7 @@ export default class ApiaryRepository {
       `WITH visit_totals AS (
          SELECT apiary_id,
                 COUNT(*)                AS total_visits,
+                MAX(date)                AS last_visit_date,
                 SUM(new_swarm)           AS total_new_swarm,
                 SUM(new_honey_super)     AS total_new_honey_super,
                 SUM(removed_swarm)       AS total_removed_swarm,
@@ -20,6 +21,7 @@ export default class ApiaryRepository {
        )
        SELECT ap.*,
               COALESCE(v.total_visits, 0)                AS total_visits,
+              v.last_visit_date                          AS last_visit_date,
               COALESCE(v.total_new_swarm, 0)           AS total_new_swarm,
               COALESCE(v.total_new_honey_super, 0)     AS total_new_honey_super,
               COALESCE(v.total_removed_swarm, 0)       AS total_removed_swarm,
