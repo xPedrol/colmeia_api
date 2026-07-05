@@ -568,13 +568,23 @@ export default async function routes(fastify) {
   });
 
   fastify.delete("/expense-categories/:id", async (request, reply) => {
-    const deleted = await expenseCategoryRepo.delete(
-      request.params.id,
-      request.user.id,
-    );
-    if (!deleted)
-      return reply.code(404).send({ error: "Categoria não encontrada" });
-    return reply.code(204).send();
+    try {
+      const deleted = await expenseCategoryRepo.delete(
+        request.params.id,
+        request.user.id,
+      );
+      if (!deleted)
+        return reply.code(404).send({ error: "Categoria não encontrada" });
+      return reply.code(204).send();
+    } catch (err) {
+      // 23503 = violação de chave estrangeira (categoria com gastos vinculados)
+      if (err.code === "23503") {
+        return reply
+          .code(400)
+          .send({ error: "Categoria possui gastos vinculados" });
+      }
+      throw err;
+    }
   });
 
   // ─── EXPENSES ──────────────────────────────────────────────────────────────
@@ -706,6 +716,7 @@ export default async function routes(fastify) {
         expenseRepo,
         saleRepo,
         userId: request.user.id,
+        year: getYearFromBody(request),
       });
       // If client accepts PDF, return binary PDF; otherwise return base64 JSON
       const accept = request.headers["accept"] || "";
