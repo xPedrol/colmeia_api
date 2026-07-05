@@ -48,11 +48,13 @@ export default class VisitRepository {
     new_honey_super,
     removed_swarm,
     removed_honey_super,
+    note,
+    image_link,
     user_id,
   }) {
     const { rows } = await this._db.query(
-      `INSERT INTO visits (apiary_id, date, new_swarm, new_honey_super, removed_swarm, removed_honey_super, user_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      `INSERT INTO visits (apiary_id, date, new_swarm, new_honey_super, removed_swarm, removed_honey_super, note, image_link, user_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
       [
         apiary_id,
         date,
@@ -60,6 +62,8 @@ export default class VisitRepository {
         new_honey_super,
         removed_swarm,
         removed_honey_super,
+        note ?? null,
+        image_link ?? null,
         user_id,
       ],
     );
@@ -76,13 +80,15 @@ export default class VisitRepository {
       new_honey_super,
       removed_swarm,
       removed_honey_super,
+      note,
+      image_link,
     },
   ) {
     const { rows } = await this._db.query(
       `UPDATE visits
        SET apiary_id = $1, date = $2, new_swarm = $3, new_honey_super = $4,
-           removed_swarm = $5, removed_honey_super = $6
-       WHERE id = $7 AND user_id = $8 RETURNING *`,
+           removed_swarm = $5, removed_honey_super = $6, note = $7, image_link = $8
+       WHERE id = $9 AND user_id = $10 RETURNING *`,
       [
         apiary_id,
         date,
@@ -90,6 +96,8 @@ export default class VisitRepository {
         new_honey_super,
         removed_swarm,
         removed_honey_super,
+        note ?? null,
+        image_link ?? null,
         id,
         userId,
       ],
