@@ -13,6 +13,9 @@ export const config = {
     ],
     properties: {
       JWT_SECRET: { type: "string" },
+      JWT_REFRESH_SECRET: { type: "string", default: "" },
+      JWT_ACCESS_EXPIRES_IN: { type: "string", default: "15m" },
+      JWT_REFRESH_EXPIRES_IN: { type: "string", default: "30d" },
       DATABASE_URL: { type: "string" },
       SMTP_HOST: { type: "string" },
       SMTP_PORT: { type: "number" },
