@@ -6,7 +6,6 @@ import UserRepository from "./repositories/user.js";
 import VisitRepository from "./repositories/visit.js";
 import ColmeiaRepository from "./repositories/colmeia.js";
 import { comparePassword, hashPassword } from "./utils/bcrypt.js";
-import AppVersionRepository from "./repositories/appVersion.js";
 import DashboardRepository from "./repositories/dashboard.js";
 import MailService from "./services/mail.js";
 import { NewsScrapper } from "./services/newsScrapper.js";
@@ -26,6 +25,10 @@ import {
   MAX_RESET_CODE_ATTEMPTS,
 } from "./utils/passwordResetCode.js";
 import { OAuth2Client } from "google-auth-library";
+import {
+  issueAuthTokens,
+  verifyRefreshToken,
+} from "./utils/authTokens.js";
 
 export default async function routes(fastify) {
   const getYearFromBody = (request) => {
@@ -55,7 +58,6 @@ export default async function routes(fastify) {
   const expenseRepo = new ExpenseRepository(fastify.pg);
   const saleRepo = new SaleRepository(fastify.pg);
   const dashboardRepo = new DashboardRepository(fastify.pg);
-  const appVersionRepo = new AppVersionRepository(fastify.pg);
   const newsScrapper = new NewsScrapper(
     "https://globorural.globo.com/ultimas-noticias/",
     "https://revistacultivar.com.br/noticias?categoria=apicultura",
@@ -120,9 +122,9 @@ export default async function routes(fastify) {
     if (existing) return reply.code(409).send({ error: "Email já cadastrado" });
     const hashedPassword = await hashPassword(password);
     const user = await userRepo.createUser(name, email, hashedPassword);
-    const token = fastify.jwt.sign({ id: user.id, email: user.email });
+    const tokens = issueAuthTokens(fastify, user);
     return reply.code(201).send({
-      token,
+      ...tokens,
       user: { id: user.id, name: user.name, email: user.email },
     });
   });
@@ -130,14 +132,14 @@ export default async function routes(fastify) {
   fastify.post("/auth/login", async (request, reply) => {
     const { email, password } = request.body;
     const user = await userRepo.getUserByEmail(email);
-    if (!user) return reply.code(401).send({ error: "Credenciais inválidas" });
+    if (!user) return reply.code(403).send({ error: "Credenciais inválidas" });
     const isPasswordValid = await comparePassword(password, user.password);
     if (!isPasswordValid)
-      return reply.code(401).send({ error: "Credenciais inválidas" });
+      return reply.code(403).send({ error: "Credenciais inválidas" });
 
-    const token = fastify.jwt.sign({ id: user.id, email: user.email });
+    const tokens = issueAuthTokens(fastify, user);
     return reply.send({
-      token,
+      ...tokens,
       user: { id: user.id, name: user.name, email: user.email },
     });
   });
@@ -155,7 +157,7 @@ export default async function routes(fastify) {
       });
       const payload = ticket.getPayload();
       if (!payload?.email)
-        return reply.code(401).send({ error: "Token inválido" });
+        return reply.code(400).send({ error: "Token do Google inválido" });
 
       const { email, name } = payload;
       let user = await userRepo.getUserByEmail(email);
@@ -167,14 +169,30 @@ export default async function routes(fastify) {
         });
       }
 
-      const token = fastify.jwt.sign({ id: user.id, email: user.email });
+      const tokens = issueAuthTokens(fastify, user);
       return reply.send({
-        token,
+        ...tokens,
         user: { id: user.id, name: user.name, email: user.email },
       });
     } catch (err) {
       fastify.log.error(err);
-      return reply.code(401).send({ error: "Token inválido" });
+      return reply.code(400).send({ error: "Token do Google inválido" });
+    }
+  });
+
+  fastify.post("/auth/refresh", async (request, reply) => {
+    const { refreshToken } = request.body ?? {};
+
+    try {
+      if (!refreshToken) throw new Error("Refresh token ausente");
+
+      const payload = verifyRefreshToken(fastify, refreshToken);
+      const user = await userRepo.getUserById(payload.id);
+      if (!user) throw new Error("Usuário do refresh token não existe");
+
+      return reply.send(issueAuthTokens(fastify, user));
+    } catch {
+      return reply.code(401).send({ error: "Refresh token inválido" });
     }
   });
 
@@ -676,27 +694,6 @@ export default async function routes(fastify) {
     if (!deleted)
       return reply.code(404).send({ error: "Venda não encontrada" });
     return reply.code(204).send();
-  });
-
-  // ─── APP VERSION ───────────────────────────────────────────────────────────
-
-  fastify.get("/app-version", async (_request, reply) => {
-    const appVersion = await appVersionRepo.get();
-    if (!appVersion) {
-      return reply.code(404).send({ error: "Versão do app não configurada" });
-    }
-    return reply.send(appVersion);
-  });
-
-  fastify.put("/app-version", async (request, reply) => {
-    const { version, apkUrl } = request.body ?? {};
-    if (!version || !apkUrl) {
-      return reply
-        .code(400)
-        .send({ error: "version e apkUrl são obrigatórios" });
-    }
-    const appVersion = await appVersionRepo.upsert(version, apkUrl);
-    return reply.send(appVersion);
   });
 
   // ─── NEWS ──────────────────────────────────────────────────────────────────
