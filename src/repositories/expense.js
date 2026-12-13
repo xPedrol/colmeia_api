@@ -1,3 +1,5 @@
+import { insertOnce } from "../utils/idempotency.js";
+
 export default class ExpenseRepository {
   _db;
   constructor(db) {
@@ -36,13 +38,14 @@ export default class ExpenseRepository {
     return { ...expense, category: categoryRows[0] ?? null };
   }
 
-  async create({ value, date, description, category_id, user_id }) {
-    const { rows } = await this._db.query(
-      `INSERT INTO expenses (value, date, description, category_id, user_id)
-       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [value, date, description, category_id, user_id],
-    );
-    return rows[0];
+  async create({ value, date, description, category_id, user_id }, clientId = null) {
+    return insertOnce(this._db, {
+      table: "expenses",
+      columns: ["value", "date", "description", "category_id"],
+      values: [value, date, description, category_id],
+      userId: user_id,
+      clientId,
+    });
   }
 
   async update(id, userId, { value, date, description, category_id }) {

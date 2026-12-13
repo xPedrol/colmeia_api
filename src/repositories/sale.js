@@ -1,17 +1,36 @@
+import { insertOnce } from "../utils/idempotency.js";
+
+const SALE_COLUMNS = [
+  "amount",
+  "value",
+  "date",
+  "product",
+  "customer_name",
+  "payment_method",
+  "payment_status",
+];
+
 export default class SaleRepository {
   _db;
   constructor(db) {
     this._db = db;
   }
 
-  async getAll(userId, year = new Date().getFullYear()) {
+  async getAll(userId, year = new Date().getFullYear(), status = null) {
+    const params = [userId, year];
+    let statusFilter = "";
+    if (status) {
+      params.push(status);
+      statusFilter = "AND payment_status = $3";
+    }
     const { rows } = await this._db.query(
       `SELECT *
        FROM sales
        WHERE user_id = $1
          AND EXTRACT(YEAR FROM date) = $2
+         ${statusFilter}
        ORDER BY date DESC`,
-      [userId, year],
+      params,
     );
     return rows;
   }
@@ -28,21 +47,36 @@ export default class SaleRepository {
     return rows[0] ?? null;
   }
 
-  async create({ amount, value, date, user_id }) {
-    const { rows } = await this._db.query(
-      `INSERT INTO sales (amount, value, date, user_id)
-       VALUES ($1, $2, $3, $4) RETURNING *`,
-      [amount, value, date, user_id],
-    );
-    return rows[0];
+  async create(sale, userId, clientId = null) {
+    return insertOnce(this._db, {
+      table: "sales",
+      columns: SALE_COLUMNS,
+      values: SALE_COLUMNS.map((column) => sale[column]),
+      userId,
+      clientId,
+    });
   }
 
-  async update(id, userId, { amount, value, date }) {
+  async update(id, userId, sale) {
+    const assignments = SALE_COLUMNS.map(
+      (column, index) => `${column} = $${index + 1}`,
+    );
+    const next = SALE_COLUMNS.length + 1;
     const { rows } = await this._db.query(
       `UPDATE sales
-       SET amount = $1, value = $2, date = $3
-       WHERE id = $4 AND user_id = $5 RETURNING *`,
-      [amount, value, date, id, userId],
+       SET ${assignments.join(", ")}
+       WHERE id = $${next} AND user_id = $${next + 1} RETURNING *`,
+      [...SALE_COLUMNS.map((column) => sale[column]), id, userId],
+    );
+    return rows[0] ?? null;
+  }
+
+  async updateStatus(id, userId, paymentStatus) {
+    const { rows } = await this._db.query(
+      `UPDATE sales
+       SET payment_status = $1
+       WHERE id = $2 AND user_id = $3 RETURNING *`,
+      [paymentStatus, id, userId],
     );
     return rows[0] ?? null;
   }

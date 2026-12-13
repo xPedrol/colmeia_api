@@ -35,6 +35,21 @@ export default class ApiaryRepository {
     return rows;
   }
 
+  async getReviewStatus(userId) {
+    const { rows } = await this._db.query(
+      `SELECT ap.id,
+              ap.name,
+              MAX(v.date) AS last_visit_date
+       FROM apiaries ap
+       LEFT JOIN visits v ON v.apiary_id = ap.id AND v.user_id = ap.user_id
+       WHERE ap.user_id = $1
+       GROUP BY ap.id, ap.name
+       ORDER BY ap.name`,
+      [userId],
+    );
+    return rows;
+  }
+
   async getById(id, userId, year = new Date().getFullYear()) {
     const { rows: apiaryRows } = await this._db.query(
       `WITH visit_totals AS (
@@ -85,6 +100,8 @@ export default class ApiaryRepository {
     image_link,
     apiaryStrength,
     floweringStrength,
+    latitude,
+    longitude,
     user_id,
   }) {
     const { rows } = await this._db.query(
@@ -98,9 +115,11 @@ export default class ApiaryRepository {
          image_link,
          "apiaryStrength",
          "floweringStrength",
+         latitude,
+         longitude,
          user_id
        )
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10) RETURNING *`,
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11, $12) RETURNING *`,
       [
         name,
         location,
@@ -111,6 +130,8 @@ export default class ApiaryRepository {
         image_link,
         apiaryStrength,
         floweringStrength,
+        latitude,
+        longitude,
         user_id,
       ],
     );
@@ -130,6 +151,9 @@ export default class ApiaryRepository {
       image_link,
       apiaryStrength,
       floweringStrength,
+      coordinatesProvided,
+      latitude,
+      longitude,
     },
   ) {
     const { rows } = await this._db.query(
@@ -142,8 +166,10 @@ export default class ApiaryRepository {
            "beeType" = $6::jsonb,
            image_link = $7,
            "apiaryStrength" = $8,
-           "floweringStrength" = $9
-         WHERE id = $10 AND user_id = $11 RETURNING *`,
+           "floweringStrength" = $9,
+           latitude = CASE WHEN $10::boolean THEN $11 ELSE latitude END,
+           longitude = CASE WHEN $10::boolean THEN $12 ELSE longitude END
+         WHERE id = $13 AND user_id = $14 RETURNING *`,
       [
         name,
         location,
@@ -154,6 +180,9 @@ export default class ApiaryRepository {
         image_link,
         apiaryStrength,
         floweringStrength,
+        coordinatesProvided,
+        latitude,
+        longitude,
         id,
         userId,
       ],
