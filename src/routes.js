@@ -5,6 +5,7 @@ import SaleRepository from "./repositories/sale.js";
 import UserRepository from "./repositories/user.js";
 import VisitRepository from "./repositories/visit.js";
 import ColmeiaRepository from "./repositories/colmeia.js";
+import InspectionRepository from "./repositories/inspection.js";
 import { comparePassword, hashPassword } from "./utils/bcrypt.js";
 import DashboardRepository from "./repositories/dashboard.js";
 import MailService from "./services/mail.js";
@@ -33,6 +34,7 @@ import {
 import { normalizeApiaryCoordinates } from "./utils/apiaryCoordinates.js";
 import { readIdempotencyKey } from "./utils/idempotency.js";
 import { normalizeSaleInput, PAYMENT_STATUSES } from "./utils/saleInput.js";
+import { normalizeInspectionInput } from "./utils/inspectionInput.js";
 
 export default async function routes(fastify) {
   const getYearFromBody = (request) => {
@@ -57,6 +59,7 @@ export default async function routes(fastify) {
   const userRepo = new UserRepository(fastify.pg, mailService);
   const apiaryRepo = new ApiaryRepository(fastify.pg);
   const colmeiaRepo = new ColmeiaRepository(fastify.pg);
+  const inspectionRepo = new InspectionRepository(fastify.pg);
   const visitRepo = new VisitRepository(fastify.pg);
   const expenseCategoryRepo = new ExpenseCategoryRepository(fastify.pg);
   const expenseRepo = new ExpenseRepository(fastify.pg);
@@ -524,6 +527,63 @@ export default async function routes(fastify) {
     );
     if (!deleted)
       return reply.code(404).send({ error: "Colmeia não encontrada" });
+    return reply.code(204).send();
+  });
+
+  // ─── INSPEÇÕES DE COLMEIA ─────────────────────────────────────────────────
+
+  fastify.get("/colmeias/:id/inspections", async (request, reply) => {
+    const colmeia = await colmeiaRepo.getById(request.params.id, request.user.id);
+    if (!colmeia)
+      return reply.code(404).send({ error: "Colmeia não encontrada" });
+    return inspectionRepo.listByColmeia(colmeia.id, request.user.id);
+  });
+
+  fastify.post("/colmeias/:id/inspections", async (request, reply) => {
+    const input = normalizeInspectionInput(request.body);
+    if (input.error) return reply.code(400).send({ error: input.error });
+    const colmeia = await colmeiaRepo.getById(request.params.id, request.user.id);
+    if (!colmeia)
+      return reply.code(404).send({ error: "Colmeia não encontrada" });
+    const { row, created } = await inspectionRepo.create(
+      colmeia.id,
+      input,
+      request.user.id,
+      readIdempotencyKey(request),
+    );
+    return reply.code(created ? 201 : 200).send(row);
+  });
+
+  fastify.get("/inspections/:id", async (request, reply) => {
+    const inspection = await inspectionRepo.getById(
+      request.params.id,
+      request.user.id,
+    );
+    if (!inspection)
+      return reply.code(404).send({ error: "Inspeção não encontrada" });
+    return inspection;
+  });
+
+  fastify.put("/inspections/:id", async (request, reply) => {
+    const input = normalizeInspectionInput(request.body);
+    if (input.error) return reply.code(400).send({ error: input.error });
+    const inspection = await inspectionRepo.update(
+      request.params.id,
+      request.user.id,
+      input,
+    );
+    if (!inspection)
+      return reply.code(404).send({ error: "Inspeção não encontrada" });
+    return inspection;
+  });
+
+  fastify.delete("/inspections/:id", async (request, reply) => {
+    const deleted = await inspectionRepo.delete(
+      request.params.id,
+      request.user.id,
+    );
+    if (!deleted)
+      return reply.code(404).send({ error: "Inspeção não encontrada" });
     return reply.code(204).send();
   });
 

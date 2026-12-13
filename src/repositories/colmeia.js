@@ -7,7 +7,10 @@ export default class ColmeiaRepository {
 
   async getAll(userId) {
     const { rows } = await this._db.query(
-      `SELECT c.*
+      `SELECT c.*,
+              (SELECT MAX(hi.date)
+               FROM hive_inspections hi
+               WHERE hi.colmeia_id = c.id) AS last_inspection_date
        FROM colmeias c
        JOIN apiaries a ON a.id = c.apiary_id
        WHERE a.user_id = $1
@@ -19,7 +22,10 @@ export default class ColmeiaRepository {
 
   async getById(id, userId) {
     const { rows } = await this._db.query(
-      `SELECT c.*
+      `SELECT c.*,
+              (SELECT MAX(hi.date)
+               FROM hive_inspections hi
+               WHERE hi.colmeia_id = c.id) AS last_inspection_date
        FROM colmeias c
        JOIN apiaries a ON a.id = c.apiary_id
        WHERE c.id = $1
@@ -31,7 +37,10 @@ export default class ColmeiaRepository {
 
   async getByApiary(apiaryId, userId) {
     const { rows } = await this._db.query(
-      `SELECT c.*
+      `SELECT c.*,
+              (SELECT MAX(hi.date)
+               FROM hive_inspections hi
+               WHERE hi.colmeia_id = c.id) AS last_inspection_date
        FROM colmeias c
        JOIN apiaries a ON a.id = c.apiary_id
        WHERE c.apiary_id = $1
