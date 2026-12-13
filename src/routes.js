@@ -10,6 +10,7 @@ import DashboardRepository from "./repositories/dashboard.js";
 import MailService from "./services/mail.js";
 import { NewsScrapper } from "./services/newsScrapper.js";
 import { generateUserSummaryPdf } from "./services/pdfService.js";
+import { buildUserWorkbook } from "./services/xlsxService.js";
 import {
   compressImage,
   deleteFromSupabase,
@@ -29,6 +30,9 @@ import {
   issueAuthTokens,
   verifyRefreshToken,
 } from "./utils/authTokens.js";
+import { normalizeApiaryCoordinates } from "./utils/apiaryCoordinates.js";
+import { readIdempotencyKey } from "./utils/idempotency.js";
+import { normalizeSaleInput, PAYMENT_STATUSES } from "./utils/saleInput.js";
 
 export default async function routes(fastify) {
   const getYearFromBody = (request) => {
@@ -287,6 +291,10 @@ export default async function routes(fastify) {
     return apiaryRepo.getAll(request.user.id, year);
   });
 
+  fastify.get("/apiaries/review-status", async (request) => {
+    return apiaryRepo.getReviewStatus(request.user.id);
+  });
+
   fastify.get("/apiaries/:id", async (request, reply) => {
     const year = getYearFromBody(request);
     const apiary = await apiaryRepo.getById(
@@ -312,6 +320,11 @@ export default async function routes(fastify) {
       floweringStrength,
     } = request.body;
 
+    const coordinates = normalizeApiaryCoordinates(request.body);
+    if (coordinates.error) {
+      return reply.code(400).send({ error: coordinates.error });
+    }
+
     const apiary = await apiaryRepo.create({
       name,
       location,
@@ -322,6 +335,8 @@ export default async function routes(fastify) {
       image_link,
       apiaryStrength,
       floweringStrength,
+      latitude: coordinates.latitude,
+      longitude: coordinates.longitude,
       user_id: request.user.id,
     });
     return reply.code(201).send(apiary);
@@ -340,6 +355,11 @@ export default async function routes(fastify) {
       floweringStrength,
     } = request.body;
 
+    const coordinates = normalizeApiaryCoordinates(request.body);
+    if (coordinates.error) {
+      return reply.code(400).send({ error: coordinates.error });
+    }
+
     const apiary = await apiaryRepo.update(request.params.id, request.user.id, {
       name,
       location,
@@ -350,6 +370,9 @@ export default async function routes(fastify) {
       image_link,
       apiaryStrength,
       floweringStrength,
+      coordinatesProvided: coordinates.provided,
+      latitude: coordinates.latitude,
+      longitude: coordinates.longitude,
     });
     if (!apiary)
       return reply.code(404).send({ error: "Apiário não encontrado" });
@@ -526,11 +549,11 @@ export default async function routes(fastify) {
   });
 
   fastify.post("/visits", async (request, reply) => {
-    const visit = await visitRepo.create({
-      ...request.body,
-      user_id: request.user.id,
-    });
-    return reply.code(201).send(visit);
+    const { row, created } = await visitRepo.create(
+      { ...request.body, user_id: request.user.id },
+      readIdempotencyKey(request),
+    );
+    return reply.code(created ? 201 : 200).send(row);
   });
 
   fastify.put("/visits/:id", async (request, reply) => {
@@ -625,11 +648,11 @@ export default async function routes(fastify) {
   });
 
   fastify.post("/expenses", async (request, reply) => {
-    const expense = await expenseRepo.create({
-      ...request.body,
-      user_id: request.user.id,
-    });
-    return reply.code(201).send(expense);
+    const { row, created } = await expenseRepo.create(
+      { ...request.body, user_id: request.user.id },
+      readIdempotencyKey(request),
+    );
+    return reply.code(created ? 201 : 200).send(row);
   });
 
   fastify.put("/expenses/:id", async (request, reply) => {
@@ -657,7 +680,11 @@ export default async function routes(fastify) {
 
   fastify.get("/sales", async (request, reply) => {
     const year = getYearFromBody(request);
-    return saleRepo.getAll(request.user.id, year);
+    const { status } = request.query ?? {};
+    if (status !== undefined && !PAYMENT_STATUSES.includes(status)) {
+      return reply.code(400).send({ error: "Status de pagamento inválido." });
+    }
+    return saleRepo.getAll(request.user.id, year, status ?? null);
   });
 
   fastify.get("/sales/:id", async (request, reply) => {
@@ -672,18 +699,43 @@ export default async function routes(fastify) {
   });
 
   fastify.post("/sales", async (request, reply) => {
-    const sale = await saleRepo.create({
-      ...request.body,
-      user_id: request.user.id,
-    });
-    return reply.code(201).send(sale);
+    const input = normalizeSaleInput(request.body);
+    if (input.error) return reply.code(400).send({ error: input.error });
+    const { row, created } = await saleRepo.create(
+      input,
+      request.user.id,
+      readIdempotencyKey(request),
+    );
+    return reply.code(created ? 201 : 200).send(row);
   });
 
   fastify.put("/sales/:id", async (request, reply) => {
+    // Sem esses campos, os padrões do cadastro voltariam uma venda pendente para "recebido".
+    if (!request.body?.product || !request.body?.payment_status) {
+      return reply
+        .code(400)
+        .send({ error: "Informe o produto e o status de pagamento da venda." });
+    }
+    const input = normalizeSaleInput(request.body);
+    if (input.error) return reply.code(400).send({ error: input.error });
     const sale = await saleRepo.update(
       request.params.id,
       request.user.id,
-      request.body,
+      input,
+    );
+    if (!sale) return reply.code(404).send({ error: "Venda não encontrada" });
+    return sale;
+  });
+
+  fastify.patch("/sales/:id/status", async (request, reply) => {
+    const { payment_status } = request.body ?? {};
+    if (!PAYMENT_STATUSES.includes(payment_status)) {
+      return reply.code(400).send({ error: "Status de pagamento inválido." });
+    }
+    const sale = await saleRepo.updateStatus(
+      request.params.id,
+      request.user.id,
+      payment_status,
     );
     if (!sale) return reply.code(404).send({ error: "Venda não encontrada" });
     return sale;
@@ -732,6 +784,25 @@ export default async function routes(fastify) {
       request.log.error(err);
       return reply.code(500).send({ error: "Erro ao gerar PDF" });
     }
+  });
+
+  fastify.get("/export/user-data.xlsx", async (request, reply) => {
+    const userId = request.user.id;
+    const year = getYearFromBody(request);
+    const [apiaries, visits, expenses, sales] = await Promise.all([
+      apiaryRepo.getAll(userId, year),
+      visitRepo.getAll(userId, year),
+      expenseRepo.getAll(userId, year),
+      saleRepo.getAll(userId, year),
+    ]);
+    const workbook = buildUserWorkbook({ apiaries, visits, expenses, sales });
+    const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+    reply.header(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    reply.header("Content-Disposition", `attachment; filename="favo-${year}.xlsx"`);
+    return reply.send(buffer);
   });
 
   // NOTE: /export/user-summary/download removed. Clients should call

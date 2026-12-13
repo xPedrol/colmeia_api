@@ -321,7 +321,7 @@ export async function generateUserSummaryPdf({
   sectionTitle("Financeiro");
   resetRows();
   drawRow("Total de despesas (ano)", currency(totalExpenses));
-  drawRow("Total de vendas — quantidade", integer(totalAmountSales));
+  drawRow("Mel vendido (kg)", integer(totalAmountSales));
   drawRow("Total de vendas — valor", currency(totalValueSales));
 
   // Net profit — coloured highlight row

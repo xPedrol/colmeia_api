@@ -122,8 +122,9 @@ export default class DashboardRepository {
      SELECT
       $1::uuid AS user_id,
     COALESCE((SELECT SUM(value) FROM expenses e WHERE e.user_id = $1 AND EXTRACT(YEAR FROM e.date) = $2), 0) AS total_expenses,
-    COALESCE((SELECT SUM(amount) FROM sales s WHERE s.user_id = $1 AND EXTRACT(YEAR FROM s.date) = $2), 0) AS total_amount_sales,
-    COALESCE((SELECT SUM(value) FROM sales s WHERE s.user_id = $1 AND EXTRACT(YEAR FROM s.date) = $2), 0) AS total_value_sales;
+    COALESCE((SELECT SUM(s.amount) FROM sales s WHERE s.user_id = $1 AND EXTRACT(YEAR FROM s.date) = $2 AND s.product = 'mel'), 0) AS total_amount_sales,
+    COALESCE((SELECT SUM(s.amount * s.value) FROM sales s WHERE s.user_id = $1 AND EXTRACT(YEAR FROM s.date) = $2), 0) AS total_value_sales,
+    COALESCE((SELECT SUM(s.amount * s.value) FROM sales s WHERE s.user_id = $1 AND EXTRACT(YEAR FROM s.date) = $2 AND s.payment_status = 'pendente'), 0) AS total_pending_sales;
       `,
       [userId, year],
     );
@@ -133,6 +134,7 @@ export default class DashboardRepository {
         total_expenses: 0,
         total_amount_sales: 0,
         total_value_sales: 0,
+        total_pending_sales: 0,
       };
     }
     return rows[0];

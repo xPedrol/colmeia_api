@@ -1,3 +1,5 @@
+import { insertOnce } from "../utils/idempotency.js";
+
 export default class VisitRepository {
   _db;
   constructor(db) {
@@ -51,11 +53,20 @@ export default class VisitRepository {
     note,
     image_link,
     user_id,
-  }) {
-    const { rows } = await this._db.query(
-      `INSERT INTO visits (apiary_id, date, new_swarm, new_honey_super, removed_swarm, removed_honey_super, note, image_link, user_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-      [
+  }, clientId = null) {
+    return insertOnce(this._db, {
+      table: "visits",
+      columns: [
+        "apiary_id",
+        "date",
+        "new_swarm",
+        "new_honey_super",
+        "removed_swarm",
+        "removed_honey_super",
+        "note",
+        "image_link",
+      ],
+      values: [
         apiary_id,
         date,
         new_swarm,
@@ -64,10 +75,10 @@ export default class VisitRepository {
         removed_honey_super,
         note ?? null,
         image_link ?? null,
-        user_id,
       ],
-    );
-    return rows[0];
+      userId: user_id,
+      clientId,
+    });
   }
 
   async update(
