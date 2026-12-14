@@ -1,5 +1,6 @@
 import PDFDocument from "pdfkit";
 import fetch from "node-fetch";
+import { buildAnnualReportData } from "./annualReport.js";
 
 const C = {
   yellow: "#F2C94C",
@@ -44,6 +45,13 @@ const currency = (v) =>
     currency: "BRL",
   });
 const integer = (v) => Number(v ?? 0).toLocaleString("pt-BR");
+const decimal = (v) =>
+  Number(v ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+const percent = (v) =>
+  v === null || v === undefined
+    ? "—"
+    : `${v > 0 ? "+" : ""}${v.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
+const shortDate = (v) => (v ? new Date(v).toLocaleDateString("pt-BR", { timeZone: "UTC" }) : "—");
 
 const MONTHS_PT = {
   Jan: "Jan",
@@ -91,22 +99,46 @@ export async function generateUserSummaryPdf({
   const buffers = [];
   doc.on("data", (b) => buffers.push(b));
 
-  const [user, summary, expensesByCategory, monthlyVisits, salesSummary] =
-    await Promise.all([
-      userRepo.getUserById(userId),
-      dashboardRepo.getSummary(userId, year),
-      dashboardRepo.getExpensesByCategory(userId, year),
-      dashboardRepo.getMonthlyVisits(userId, year),
-      dashboardRepo.getSalesSummary(userId, year),
-    ]);
+  const [
+    user,
+    summary,
+    expensesByCategory,
+    monthlyVisits,
+    salesSummary,
+    previousSalesSummary,
+    sales,
+    apiaries,
+    colmeias,
+  ] = await Promise.all([
+    userRepo.getUserById(userId),
+    dashboardRepo.getSummary(userId, year),
+    dashboardRepo.getExpensesByCategory(userId, year),
+    dashboardRepo.getMonthlyVisits(userId, year),
+    dashboardRepo.getSalesSummary(userId, year),
+    dashboardRepo.getSalesSummary(userId, year - 1),
+    saleRepo.getAll(userId, year),
+    apiaryRepo.getAll(userId, year),
+    colmeiaRepo.getAll(userId),
+  ]);
+
+  const report = buildAnnualReportData({
+    salesSummary,
+    previousSalesSummary,
+    sales,
+    apiaries,
+    colmeias,
+  });
 
   doc.info.Title = `Relatório Anual ${year} — ${user?.name ?? "Usuário"}`;
-  doc.info.Author = "ColmeiaOS";
+  doc.info.Author = "Favo";
 
-  const totalExpenses = Number(salesSummary?.total_expenses ?? 0);
-  const totalAmountSales = Number(salesSummary?.total_amount_sales ?? 0);
-  const totalValueSales = Number(salesSummary?.total_value_sales ?? 0);
-  const netProfit = totalValueSales - totalExpenses;
+  const {
+    expenses: totalExpenses,
+    honeyKg: totalAmountSales,
+    revenue: totalValueSales,
+    pending: totalPendingSales,
+    profit: netProfit,
+  } = report.finance;
 
   // ── Drawing helpers ───────────────────────────────────────────────────
 
@@ -155,6 +187,46 @@ export async function generateUserSummaryPdf({
     });
     doc.y = y + ROW_H + 8;
     doc.font("Helvetica").fillColor(C.dark);
+  }
+
+  // Multi-column table; columns = [{ label, width, align }]
+  function gridHeader(columns) {
+    const y = doc.y;
+    doc.rect(MARGIN - 4, y, CONTENT_W + 8, ROW_H + 4).fill(C.border);
+    let x = MARGIN;
+    doc.font("Helvetica-Bold").fontSize(9).fillColor(C.brown);
+    for (const col of columns) {
+      doc.text(col.label, x, y + 6, {
+        width: col.width - 6,
+        align: col.align ?? "left",
+        lineBreak: false,
+      });
+      x += col.width;
+    }
+    doc.y = y + ROW_H + 8;
+    doc.font("Helvetica").fillColor(C.dark);
+  }
+
+  function gridRow(columns, values) {
+    const y = doc.y;
+    if (rowIndex % 2 === 0)
+      doc.rect(MARGIN - 4, y - 1, CONTENT_W + 8, ROW_H).fill(C.light);
+    rowIndex++;
+    let x = MARGIN;
+    columns.forEach((col, i) => {
+      doc
+        .font(i === 0 ? "Helvetica-Bold" : "Helvetica")
+        .fontSize(9)
+        .fillColor(C.dark)
+        .text(String(values[i]), x, y + 4, {
+          width: col.width - 6,
+          align: col.align ?? "left",
+          lineBreak: false,
+          ellipsis: true,
+        });
+      x += col.width;
+    });
+    doc.y = y + ROW_H;
   }
 
   // Section heading with yellow left-accent bar
@@ -258,7 +330,7 @@ export async function generateUserSummaryPdf({
     .fillColor(C.yellow)
     .font("Helvetica-Bold")
     .fontSize(26)
-    .text("ColmeiaOS", MARGIN, 24, { width: CONTENT_W - 10 });
+    .text("Favo", MARGIN, 24, { width: CONTENT_W - 10 });
   doc
     .fillColor(C.white)
     .font("Helvetica")
@@ -323,6 +395,11 @@ export async function generateUserSummaryPdf({
   drawRow("Total de despesas (ano)", currency(totalExpenses));
   drawRow("Mel vendido (kg)", integer(totalAmountSales));
   drawRow("Total de vendas — valor", currency(totalValueSales));
+  if (totalPendingSales > 0) {
+    drawRow("Vendas a receber", currency(totalPendingSales), {
+      color: C.mutedBrown,
+    });
+  }
 
   // Net profit — coloured highlight row
   const profitColor = netProfit >= 0 ? C.green : C.red;
@@ -333,6 +410,33 @@ export async function generateUserSummaryPdf({
     color: profitColor,
     bg: profitBg,
   });
+
+  // Comparison with the previous year (only when it has data)
+  if (report.previous && report.changes) {
+    sectionTitle(`Comparação com ${year - 1}`);
+    const columns = [
+      { label: "Indicador", width: CONTENT_W * 0.4 },
+      { label: String(year - 1), width: CONTENT_W * 0.2, align: "right" },
+      { label: String(year), width: CONTENT_W * 0.2, align: "right" },
+      { label: "Variação", width: CONTENT_W * 0.2, align: "right" },
+    ];
+    gridHeader(columns);
+    resetRows();
+    const rows = [
+      ["Vendas", currency, "revenue"],
+      ["Despesas", currency, "expenses"],
+      ["Mel vendido (kg)", decimal, "honeyKg"],
+      ["Resultado", currency, "profit"],
+    ];
+    for (const [label, format, key] of rows) {
+      gridRow(columns, [
+        label,
+        format(report.previous[key]),
+        format(report.finance[key]),
+        percent(report.changes[key]),
+      ]);
+    }
+  }
 
   // ── Pre-fetch charts (parallel, only when data exists) ────────────────
   const topCategories = (expensesByCategory ?? [])
@@ -419,32 +523,103 @@ export async function generateUserSummaryPdf({
     embedChart(monthlyImg);
   }
 
+  // ── Sales by product ──────────────────────────────────────────────────
+  if (report.products.length > 0) {
+    doc.addPage();
+    sectionPageHeader("Vendas por produto");
+    const columns = [
+      { label: "Produto", width: CONTENT_W * 0.3 },
+      { label: "Quantidade", width: CONTENT_W * 0.22, align: "right" },
+      { label: "Valor", width: CONTENT_W * 0.24, align: "right" },
+      { label: "A receber", width: CONTENT_W * 0.24, align: "right" },
+    ];
+    gridHeader(columns);
+    resetRows();
+    for (const product of report.products) {
+      ensureSpace(ROW_H);
+      gridRow(columns, [
+        product.label,
+        `${decimal(product.quantity)} ${product.unit}`,
+        currency(product.value),
+        product.pending > 0 ? currency(product.pending) : "—",
+      ]);
+    }
+  }
+
+  // ── Apiaries ──────────────────────────────────────────────────────────
+  if (report.apiaries.length > 0) {
+    doc.addPage();
+    sectionPageHeader("Desempenho por apiário");
+    doc
+      .font("Helvetica")
+      .fontSize(9)
+      .fillColor(C.gray)
+      .text(
+        `Visitas e melgueiras retiradas em ${year}. A força conta as colmeias pela inspeção mais recente.`,
+        MARGIN,
+        doc.y,
+        { width: CONTENT_W },
+      );
+    doc.moveDown(0.8);
+    const columns = [
+      { label: "Apiário", width: CONTENT_W * 0.28 },
+      { label: "Visitas", width: CONTENT_W * 0.11, align: "right" },
+      { label: "Melg. retiradas", width: CONTENT_W * 0.17, align: "right" },
+      { label: "Última visita", width: CONTENT_W * 0.16, align: "right" },
+      { label: "Colmeias", width: CONTENT_W * 0.11, align: "right" },
+      { label: "Forte/Média/Fraca", width: CONTENT_W * 0.17, align: "right" },
+    ];
+    gridHeader(columns);
+    resetRows();
+    for (const apiary of report.apiaries) {
+      if (doc.y + ROW_H > CONTENT_BOTTOM) {
+        doc.addPage();
+        doc.y = MARGIN;
+        gridHeader(columns);
+        resetRows();
+      }
+      const { hives } = apiary;
+      gridRow(columns, [
+        apiary.name ?? "—",
+        integer(apiary.visits),
+        integer(apiary.removedHoneySupers),
+        shortDate(apiary.lastVisit),
+        integer(hives.total),
+        hives.total > 0 ? `${hives.strong}/${hives.medium}/${hives.weak}` : "—",
+      ]);
+    }
+  }
+
   // ── Footers (all pages) ───────────────────────────────────────────────
   const range = doc.bufferedPageRange();
   const total = range.count;
 
-  //   for (let i = range.start; i < range.start + total; i++) {
-  //     doc.switchToPage(i);
-  //     doc
-  //       .moveTo(MARGIN, FOOTER_Y - 8)
-  //       .lineTo(PAGE_W - MARGIN, FOOTER_Y - 8)
-  //       .strokeColor(C.border)
-  //       .lineWidth(0.5)
-  //       .stroke();
-  //     doc
-  //       .font("Helvetica")
-  //       .fontSize(8)
-  //       .fillColor(C.gray)
-  //       .text(`ColmeiaOS · Relatório Anual ${year}`, MARGIN, FOOTER_Y, {
-  //         width: CONTENT_W / 2,
-  //         lineBreak: false,
-  //       });
-  //     doc.text(`Página ${i + 1} de ${total}`, MARGIN + CONTENT_W / 2, FOOTER_Y, {
-  //       width: CONTENT_W / 2,
-  //       align: "right",
-  //       lineBreak: false,
-  //     });
-  //   }
+  for (let i = range.start; i < range.start + total; i++) {
+    doc.switchToPage(i);
+    // Writing below the bottom margin would make pdfkit add a blank page.
+    const bottomMargin = doc.page.margins.bottom;
+    doc.page.margins.bottom = 0;
+    doc
+      .moveTo(MARGIN, FOOTER_Y - 8)
+      .lineTo(PAGE_W - MARGIN, FOOTER_Y - 8)
+      .strokeColor(C.border)
+      .lineWidth(0.5)
+      .stroke();
+    doc
+      .font("Helvetica")
+      .fontSize(8)
+      .fillColor(C.gray)
+      .text(`Favo · Relatório Anual ${year}`, MARGIN, FOOTER_Y, {
+        width: CONTENT_W / 2,
+        lineBreak: false,
+      });
+    doc.text(`Página ${i + 1} de ${total}`, MARGIN + CONTENT_W / 2, FOOTER_Y, {
+      width: CONTENT_W / 2,
+      align: "right",
+      lineBreak: false,
+    });
+    doc.page.margins.bottom = bottomMargin;
+  }
 
   doc.end();
   await new Promise((res) => doc.on("end", res));

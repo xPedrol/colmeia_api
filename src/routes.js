@@ -833,7 +833,7 @@ export default async function routes(fastify) {
         reply.header("Content-Type", "application/pdf");
         reply.header(
           "Content-Disposition",
-          'attachment; filename="colmeiaos-user-summary.pdf"',
+          `attachment; filename="favo-relatorio-${getYearFromBody(request)}.pdf"`,
         );
         return reply.send(buffer);
       }
