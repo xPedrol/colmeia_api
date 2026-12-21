@@ -62,8 +62,11 @@ export default class UserRepository {
   }
 
   async deleteUser(id) {
-    await this._db.query("DELETE FROM users WHERE id = $1", [id]);
-    return true;
+    const { rowCount } = await this._db.query(
+      "DELETE FROM users WHERE id = $1",
+      [id],
+    );
+    return rowCount > 0;
   }
 
   async sendResetPasswordEmail(email, code, userName) {

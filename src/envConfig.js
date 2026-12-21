@@ -26,6 +26,7 @@ export const config = {
       APP_URL: { type: "string", default: "" },
       SUPABASE_URL: { type: "string", default: "" },
       SUPABASE_ANON_KEY: { type: "string", default: "" },
+      SUPABASE_SERVICE_ROLE_KEY: { type: "string", default: "" },
     },
   },
   dotenv: true,

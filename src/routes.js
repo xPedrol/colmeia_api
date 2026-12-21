@@ -36,6 +36,14 @@ import { readIdempotencyKey } from "./utils/idempotency.js";
 import { normalizeSaleInput, PAYMENT_STATUSES } from "./utils/saleInput.js";
 import { normalizeInspectionInput } from "./utils/inspectionInput.js";
 
+const toPublicUser = ({ id, name, email, created_at, google_auth }) => ({
+  id,
+  name,
+  email,
+  created_at,
+  google_auth,
+});
+
 export default async function routes(fastify) {
   const getYearFromBody = (request) => {
     const parsedYear = Number.parseInt(
@@ -262,26 +270,52 @@ export default async function routes(fastify) {
 
   // ─── USERS ─────────────────────────────────────────────────────────────────
 
+  // Each user only reaches their own account; any other id looks nonexistent.
+  const isOwnAccount = (request) => request.params.id === request.user.id;
+
   fastify.get("/users/:id", async (request, reply) => {
-    const user = await userRepo.getUserById(request.params.id);
+    const user = isOwnAccount(request)
+      ? await userRepo.getUserById(request.user.id)
+      : null;
     if (!user) return reply.code(404).send({ error: "Usuário não encontrado" });
-    return user;
+    return toPublicUser(user);
   });
 
   fastify.put("/users/:id", async (request, reply) => {
-    const { name, email, password } = request.body;
+    const current = isOwnAccount(request)
+      ? await userRepo.getUserById(request.user.id)
+      : null;
+    if (!current)
+      return reply.code(404).send({ error: "Usuário não encontrado" });
+
+    const { name, email, password } = request.body ?? {};
+    const isInvalid = [name, email, password].some(
+      (field) =>
+        field !== undefined && (typeof field !== "string" || !field.trim()),
+    );
+    if (isInvalid)
+      return reply.code(400).send({ error: "Nome, email ou senha inválidos" });
+
+    // The table has no unique index on email, so the check has to happen here.
+    if (email !== undefined && email !== current.email) {
+      const existing = await userRepo.getUserByEmail(email);
+      if (existing)
+        return reply.code(409).send({ error: "Email já cadastrado" });
+    }
+
     const user = await userRepo.updateUser(
-      request.params.id,
-      name,
-      email,
-      password,
+      current.id,
+      name ?? current.name,
+      email ?? current.email,
+      password === undefined ? current.password : await hashPassword(password),
     );
     if (!user) return reply.code(404).send({ error: "Usuário não encontrado" });
-    return user;
+    return toPublicUser(user);
   });
 
   fastify.delete("/users/:id", async (request, reply) => {
-    const deleted = await userRepo.deleteUser(request.params.id);
+    const deleted =
+      isOwnAccount(request) && (await userRepo.deleteUser(request.user.id));
     if (!deleted)
       return reply.code(404).send({ error: "Usuário não encontrado" });
     return reply.code(204).send();
