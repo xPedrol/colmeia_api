@@ -435,51 +435,6 @@ export default async function routes(fastify) {
     return reply.code(204).send();
   });
 
-  fastify.get("/apiaries/:id/image", async (request, reply) => {
-    const url = getApiaryImageUrl(request.params.id);
-    const response = await fetch(url);
-    if (!response.ok)
-      return reply.code(404).send({ error: "Imagem não encontrada" });
-    const buffer = await response.arrayBuffer();
-    reply.header("Content-Type", "image/jpeg");
-    reply.header("Cache-Control", "public, max-age=86400");
-    return reply.send(Buffer.from(buffer));
-  });
-
-  fastify.post("/apiaries/:id/image", async (request, reply) => {
-    const apiary = await apiaryRepo.getById(request.params.id, request.user.id);
-    if (!apiary)
-      return reply.code(404).send({ error: "Apiário não encontrado" });
-
-    const data = await request.file();
-    if (!data) return reply.code(400).send({ error: "Nenhuma imagem enviada" });
-
-    const buffer = await data.toBuffer();
-    const compressed = await compressImage(buffer);
-    await uploadToSupabase(request.params.id, compressed);
-
-    const proxyUrl = `${fastify.config.APP_URL}/apiaries/${request.params.id}/image`;
-
-    await apiaryRepo.updateImageLink(
-      request.params.id,
-      request.user.id,
-      proxyUrl,
-    );
-
-    return reply.code(200).send({ url: proxyUrl });
-  });
-
-  fastify.delete("/apiaries/:id/image", async (request, reply) => {
-    const apiary = await apiaryRepo.getById(request.params.id, request.user.id);
-    if (!apiary)
-      return reply.code(404).send({ error: "Apiário não encontrado" });
-
-    await deleteFromSupabase(request.params.id);
-    await apiaryRepo.updateImageLink(request.params.id, request.user.id, null);
-
-    return reply.code(204).send();
-  });
-
   // ─── COLMEIAS ───────────────────────────────────────────────────────────────
 
   fastify.get("/colmeias", async (request, reply) => {
@@ -666,6 +621,66 @@ export default async function routes(fastify) {
       return reply.code(404).send({ error: "Visita não encontrada" });
     return reply.code(204).send();
   });
+
+  // ─── PHOTOS ────────────────────────────────────────────────────────────────
+
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  // The photo of an apiary or a visit: one file per record, replaced in place.
+  // Reading needs no token (the app shows it by URL); writing checks the owner.
+  const photoRoutes = (resource, repo, storagePrefix, notFound) => {
+    const storageKey = (id) => `${storagePrefix}${id}`;
+    const ownRecord = async (request) =>
+      UUID.test(request.params.id)
+        ? repo.getOwn(request.params.id, request.user.id)
+        : null;
+
+    fastify.get(`/${resource}/:id/image`, async (request, reply) => {
+      if (!UUID.test(request.params.id))
+        return reply.code(404).send({ error: "Imagem não encontrada" });
+      const { v } = request.query;
+      const version = typeof v === "string" ? `?v=${encodeURIComponent(v)}` : "";
+      const response = await fetch(
+        `${getApiaryImageUrl(storageKey(request.params.id))}${version}`,
+      );
+      if (!response.ok)
+        return reply.code(404).send({ error: "Imagem não encontrada" });
+      const buffer = await response.arrayBuffer();
+      reply.header("Content-Type", "image/jpeg");
+      // Each upload gets a new ?v=, so a cached version never goes stale.
+      reply.header("Cache-Control", "public, max-age=86400");
+      return reply.send(Buffer.from(buffer));
+    });
+
+    fastify.post(`/${resource}/:id/image`, async (request, reply) => {
+      if (!(await ownRecord(request)))
+        return reply.code(404).send({ error: notFound });
+
+      const data = await request.file();
+      if (!data) return reply.code(400).send({ error: "Nenhuma imagem enviada" });
+
+      const compressed = await compressImage(await data.toBuffer());
+      await uploadToSupabase(storageKey(request.params.id), compressed);
+
+      const baseUrl =
+        fastify.config.APP_URL || `${request.protocol}://${request.host}`;
+      const url = `${baseUrl}/${resource}/${request.params.id}/image?v=${Date.now()}`;
+      await repo.updateImageLink(request.params.id, request.user.id, url);
+      return reply.code(200).send({ url });
+    });
+
+    fastify.delete(`/${resource}/:id/image`, async (request, reply) => {
+      if (!(await ownRecord(request)))
+        return reply.code(404).send({ error: notFound });
+
+      await deleteFromSupabase(storageKey(request.params.id));
+      await repo.updateImageLink(request.params.id, request.user.id, null);
+      return reply.code(204).send();
+    });
+  };
+
+  photoRoutes("apiaries", apiaryRepo, "", "Apiário não encontrado");
+  photoRoutes("visits", visitRepo, "visits/", "Visita não encontrada");
 
   // ─── EXPENSE CATEGORIES ────────────────────────────────────────────────────
 

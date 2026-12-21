@@ -6,7 +6,9 @@ async function middlewares(fastify) {
     if (request.routeOptions.url?.startsWith("/auth")) return;
     if (
       request.method === "GET" &&
-      request.routeOptions.url === "/apiaries/:id/image"
+      ["/apiaries/:id/image", "/visits/:id/image"].includes(
+        request.routeOptions.url,
+      )
     )
       return;
     try {

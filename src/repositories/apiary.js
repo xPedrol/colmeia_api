@@ -209,6 +209,15 @@ export default class ApiaryRepository {
     return rowCount > 0;
   }
 
+  /** Only the id: whether this user owns the record, in any year. */
+  async getOwn(id, userId) {
+    const { rows } = await this._db.query(
+      "SELECT id FROM apiaries WHERE id = $1 AND user_id = $2",
+      [id, userId],
+    );
+    return rows[0] ?? null;
+  }
+
   async updateImageLink(id, userId, imageLink) {
     const { rows } = await this._db.query(
       `UPDATE apiaries SET image_link = $1 WHERE id = $2 AND user_id = $3 RETURNING *`,
